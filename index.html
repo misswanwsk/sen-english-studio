@@ -3688,7 +3688,30 @@
         ===================================================================== */
         let luckyDrawResumeCallback = null;
         let whackAMoleInterval = null;
+        let whackAMoleTimerInterval = null;
         let whackAMoleScore = 0;
+        let whackAMoleTimeLeft = 18;
+        let luckyDrawBag = [];
+        let activeLuckyMiniGame = null; // 'maze' | null
+
+        // Memory Match State
+        let memCards = [];
+        let memFlipped = [];
+        let memMatchedCount = 0;
+        let memLocked = false;
+
+        // Tic Tac Toe State
+        let tttBoard = [];
+        let tttOver = false;
+
+        // Seriously Impossible Maze State
+        let mazeGrid = [];
+        let mazeSize = 15; // 15x15 odd grid
+        let mazePlayer = { r: 1, c: 1 };
+        let mazeGoal = { r: 13, c: 13 };
+        let mazeMoves = 0;
+        let mazeSolved = false;
+        let mazeShiftInterval = null;
 
         function maybeTriggerLuckyDraw(resumeFn) {
             state.questionsAnsweredSinceLuckyDraw++;
@@ -3700,8 +3723,17 @@
             }
         }
 
-        function closeLuckyDrawAndResume() {
+        function stopAllLuckyDrawTimers() {
             stopWhackAMoleTimer();
+            if (mazeShiftInterval) {
+                clearInterval(mazeShiftInterval);
+                mazeShiftInterval = null;
+            }
+            activeLuckyMiniGame = null;
+        }
+
+        function closeLuckyDrawAndResume() {
+            stopAllLuckyDrawTimers();
             document.getElementById('luckyDrawModal').classList.add('hidden');
             const cb = luckyDrawResumeCallback;
             luckyDrawResumeCallback = null;
@@ -3710,13 +3742,29 @@
             }
         }
 
+        const LUCKY_DRAW_ITEMS = [
+            { type: 'bonus_10', title: '🌟 +10 Bonus Points', shortTitle: '+10 Bonus Points', icon: '🌟', color: 'from-amber-400 to-yellow-500' },
+            { type: 'minus_5', title: '😅 -5 Points (floored at 0)', shortTitle: '-5 Points', icon: '😅', color: 'from-slate-400 to-slate-600' },
+            { type: 'game_mole', title: '🔨 Whack-a-Mole Chef', shortTitle: 'Whack-a-Mole Chef', icon: '🔨', color: 'from-emerald-400 to-teal-600' },
+            { type: 'game_memory', title: '🧠 Memory Match Cards', shortTitle: 'Memory Match Cards', icon: '🧠', color: 'from-indigo-400 to-purple-600' },
+            { type: 'game_ttt', title: '⭕❌ Tic Tac Toe Challenge', shortTitle: 'Tic Tac Toe Challenge', icon: '⭕❌', color: 'from-sky-400 to-blue-600' },
+            { type: 'game_maze', title: '🌀 Seriously Impossible Maze', shortTitle: 'Seriously Impossible Maze', icon: '🌀', color: 'from-rose-500 to-pink-600' }
+        ];
+
+        function getNextGuaranteedBagType() {
+            if (!luckyDrawBag || luckyDrawBag.length === 0) {
+                luckyDrawBag = LUCKY_DRAW_ITEMS.map(item => item.type).sort(() => Math.random() - 0.5);
+            }
+            return luckyDrawBag.pop();
+        }
+
         function triggerLuckyDrawBreak(isManual = false, resumeFn = null) {
             if (resumeFn !== null) {
                 luckyDrawResumeCallback = resumeFn;
             } else if (!isManual) {
                 luckyDrawResumeCallback = null;
             }
-            stopWhackAMoleTimer();
+            stopAllLuckyDrawTimers();
 
             const modal = document.getElementById('luckyDrawModal');
             const stage = document.getElementById('luckyDrawStage');
@@ -3725,31 +3773,40 @@
             banner.classList.add('hidden');
             if (backBtn) backBtn.classList.add('hidden');
 
-            document.getElementById('luckyDrawHeaderTitle').innerText = 'Lucky Draw Fun Break! • 獎勵 FUN 抽卡大挑戰';
-            document.getElementById('luckyDrawHeaderSub').innerText = 'Pick 1 mystery card out of 6! (從 6 張神秘卡片中抽 1 張！)';
+            document.getElementById('luckyDrawHeaderTitle').innerText = '🎁 Lucky Draw Fun Break! • 獎勵 FUN 抽卡大挑戰';
+            document.getElementById('luckyDrawHeaderSub').innerText = 'Pick 1 mystery card out of 6 shuffled cards! (從 6 張洗牌神秘卡中抽 1 張！)';
 
-            const cardDeck = [
-                { type: 'game_find_error', label: 'Card 1', icon: '🔍', color: 'from-rose-400 to-pink-600' },
-                { type: 'game_rhythm', label: 'Card 2', icon: '🥁', color: 'from-amber-400 to-orange-500' },
-                { type: 'game_mole', label: 'Card 3', icon: '🐹', color: 'from-emerald-400 to-teal-600' },
-                { type: 'reward_star', label: 'Card 4', icon: '🌟', color: 'from-indigo-400 to-purple-600' },
-                { type: 'reward_chef', label: 'Card 5', icon: '👨‍🍳', color: 'from-sky-400 to-blue-600' },
-                { type: 'reward_double', label: 'Card 6', icon: '💎', color: 'from-fuchsia-400 to-rose-600' }
-            ].sort(() => Math.random() - 0.5);
+            // Shuffle all 6 distinct mystery cards across the 6 slots
+            const cardDeck = [...LUCKY_DRAW_ITEMS].sort(() => Math.random() - 0.5);
+            const cardBackGradients = [
+                'from-amber-400 to-orange-500',
+                'from-emerald-400 to-teal-600',
+                'from-indigo-400 to-purple-600',
+                'from-sky-400 to-blue-600',
+                'from-rose-400 to-pink-600',
+                'from-violet-400 to-fuchsia-600'
+            ];
 
             stage.innerHTML = `
-                <div class="w-full flex flex-col items-center justify-center gap-3 py-2 animate-pop-in">
-                    <p class="text-lg md:text-xl font-black text-slate-800 text-center">
-                        ✨ Tap ANY card to reveal a <span class="text-amber-600">Bonus Reward</span> or <span class="text-indigo-600">Mini-Game</span>!
-                    </p>
+                <div class="w-full flex flex-col items-center justify-center gap-3 py-1 animate-pop-in">
+                    <div class="flex flex-wrap items-center justify-center gap-1.5 text-xs md:text-sm font-extrabold text-slate-600 bg-slate-100 px-3 py-1.5 rounded-2xl border border-slate-200">
+                        <span>6 Mystery Cards inside:</span>
+                        <span class="bg-amber-100 text-amber-900 px-2 py-0.5 rounded-lg">🌟 +10 Pts</span>
+                        <span class="bg-slate-200 text-slate-800 px-2 py-0.5 rounded-lg">😅 -5 Pts</span>
+                        <span class="bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded-lg">🔨 Whack-a-Mole</span>
+                        <span class="bg-purple-100 text-purple-900 px-2 py-0.5 rounded-lg">🧠 Memory Match</span>
+                        <span class="bg-sky-100 text-sky-900 px-2 py-0.5 rounded-lg">⭕❌ Tic Tac Toe</span>
+                        <span class="bg-rose-100 text-rose-900 px-2 py-0.5 rounded-lg">🌀 Impossible Maze</span>
+                    </div>
+
                     <div class="w-full grid grid-cols-2 sm:grid-cols-3 gap-3 md:gap-4 max-w-3xl">
                         ${cardDeck.map((card, idx) => `
-                            <button type="button" onclick="revealLuckyDrawCard('${card.type}', this)" class="bg-gradient-to-br ${card.color} hover:brightness-105 text-white rounded-3xl p-5 md:p-6 shadow-lg border-4 border-white flex flex-col items-center justify-center gap-2 btn-bounce min-h-[125px] md:min-h-[145px]">
+                            <button type="button" onclick="revealLuckyDrawCard('${card.type}', ${idx})" class="bg-gradient-to-br ${cardBackGradients[idx]} hover:brightness-105 text-white rounded-3xl p-4 md:p-5 shadow-lg border-4 border-white flex flex-col items-center justify-center gap-1.5 btn-bounce min-h-[118px] md:min-h-[136px]">
                                 <span class="text-4xl md:text-5xl drop-shadow">❓</span>
                                 <span class="bg-white/25 px-3 py-0.5 rounded-full text-base md:text-lg font-black tracking-wide">
-                                    Card #${idx + 1}
+                                    Mystery Card #${idx + 1}
                                 </span>
-                                <span class="text-xs md:text-sm font-extrabold opacity-90">Tap to Flip!</span>
+                                <span class="text-xs md:text-sm font-extrabold opacity-95">Tap to Flip!</span>
                             </button>
                         `).join('')}
                     </div>
@@ -3758,272 +3815,123 @@
 
             modal.classList.remove('hidden');
             playSFX('fanfare');
-            speak('Lucky draw fun break! Pick one mystery card!');
+            speak('Lucky draw fun break! Pick one of the six mystery cards!');
         }
 
-        function revealLuckyDrawCard(cardType, btnEl) {
+        function revealLuckyDrawCard(clickedType) {
             playSFX('coin');
             const backBtn = document.getElementById('btnLuckyDrawBackToDeck');
             if (backBtn) backBtn.classList.remove('hidden');
 
-            if (cardType === 'reward_star') {
-                renderLuckyRewardCard('🌟', 'Golden Chef Star! (+20 Points)', '金廚師之星獎勵！額外獲得 20 分！', 20);
-            } else if (cardType === 'reward_chef') {
-                renderLuckyRewardCard('👨‍🍳', 'Super Helper Chef Badge! (+25 Points)', '超級小廚師徽章！額外獲得 25 分！', 25);
-            } else if (cardType === 'reward_double') {
-                renderLuckyRewardCard('💎', 'Diamond Accuracy Treasure! (+30 Points)', '鑽石精準寶藏！額外獲得 30 分！', 30);
-            } else if (cardType === 'game_find_error') {
-                launchFindErrorMiniGame();
-            } else if (cardType === 'game_rhythm') {
-                launchRhythmClapMiniGame();
-            } else if (cardType === 'game_mole') {
-                launchWhackAMoleMiniGame();
+            // Use a 6-card shuffle bag so repeated draws are guaranteed to cycle through ALL 6 cards
+            // (while respecting clickedType if it's still remaining in the current bag!)
+            if (!luckyDrawBag || luckyDrawBag.length === 0) {
+                luckyDrawBag = LUCKY_DRAW_ITEMS.map(item => item.type).sort(() => Math.random() - 0.5);
+            }
+            let selectedType = clickedType;
+            const bagIdx = luckyDrawBag.indexOf(clickedType);
+            if (bagIdx !== -1) {
+                luckyDrawBag.splice(bagIdx, 1);
+            } else {
+                selectedType = luckyDrawBag.pop();
+            }
+
+            if (selectedType === 'bonus_10') {
+                renderLuckyPointCard('🌟', '🌟 +10 Bonus Points!', 'Awesome luck! You earned +10 bonus points!', 10, true);
+            } else if (selectedType === 'minus_5') {
+                renderLuckyPointCard('😅', '😅 -5 Points (floored at 0)', 'Oops! A cheeky kitchen slip! -5 points (never below 0).', -5, false);
+            } else if (selectedType === 'game_mole') {
+                launchWhackAMoleChefGame();
+            } else if (selectedType === 'game_memory') {
+                launchMemoryMatchMiniGame();
+            } else if (selectedType === 'game_ttt') {
+                launchTicTacToeMiniGame();
+            } else if (selectedType === 'game_maze') {
+                launchImpossibleMazeMiniGame();
             }
         }
 
-        function renderLuckyRewardCard(emoji, title, subtitle, pts) {
-            addScore(pts);
-            playSFX('fanfare');
-            if (typeof confetti === 'function') {
-                confetti({ particleCount: 95, spread: 85, origin: { y: 0.55 } });
+        function renderLuckyPointCard(emoji, title, subtitle, deltaPts, isPositive) {
+            const prevScore = state.score;
+            addScore(deltaPts);
+            const actualDelta = state.score - prevScore;
+
+            if (isPositive) {
+                playSFX('fanfare');
+                if (typeof confetti === 'function') {
+                    confetti({ particleCount: 95, spread: 85, origin: { y: 0.55 } });
+                }
+            } else {
+                playSFX('wrong');
             }
             speak(title);
 
             const stage = document.getElementById('luckyDrawStage');
+            const bgClasses = isPositive
+                ? 'from-amber-50 to-yellow-100 border-amber-400 text-amber-950'
+                : 'from-slate-100 to-rose-50 border-slate-400 text-slate-900';
+
             stage.innerHTML = `
-                <div class="bg-gradient-to-b from-amber-50 to-yellow-100 border-4 border-amber-400 rounded-3xl p-6 md:p-8 max-w-xl w-full flex flex-col items-center text-center gap-3.5 shadow-xl animate-flip-reveal">
+                <div class="bg-gradient-to-b ${bgClasses} border-4 rounded-3xl p-6 md:p-8 max-w-xl w-full flex flex-col items-center text-center gap-3.5 shadow-xl animate-flip-reveal">
                     <span class="text-6xl md:text-7xl">${emoji}</span>
-                    <h3 class="text-2xl md:text-3xl font-black text-amber-950">${title}</h3>
+                    <h3 class="text-2xl md:text-3xl font-black">${title}</h3>
                     <p class="text-lg md:text-xl font-bold text-slate-700">${subtitle}</p>
+                    <div class="bg-white/90 border-2 border-slate-300 px-5 py-2 rounded-2xl text-lg md:text-xl font-black text-slate-800">
+                        Score: ${prevScore} ➔ <span class="${isPositive ? 'text-emerald-600' : 'text-rose-600'}">${state.score}</span> (${actualDelta >= 0 ? '+' + actualDelta : actualDelta})
+                    </div>
                     <button type="button" onclick="closeLuckyDrawAndResume()" class="mt-2 bg-emerald-500 hover:bg-emerald-600 text-white font-black text-xl md:text-2xl px-8 py-3 rounded-2xl shadow btn-bounce">
-                        🎉 collect &amp; continue ▶
+                        🎉 resume lesson ▶
                     </button>
                 </div>
             `;
         }
 
-        const FIND_ERROR_CHALLENGES = [
-            {
-                badSentence: 'first, cut the ham into small pieces.',
-                errorType: 'Missing Capital Letter at the Start (句首漏了大寫 F)',
-                fixedSentence: 'First, cut the ham into small pieces.',
-                options: [
-                    { label: '🔤 Change "first" to "First" (句首大寫)', isCorrect: true },
-                    { label: '❓ Add a question mark at the end', isCorrect: false },
-                    { label: '🗑️ Remove the comma after first', isCorrect: false }
-                ]
-            },
-            {
-                badSentence: 'How do you make fried rice.',
-                errorType: 'Wrong End Punctuation (問句要用問號 ?)',
-                fixedSentence: 'How do you make fried rice?',
-                options: [
-                    { label: '❓ Change "." to "?" (問號)', isCorrect: true },
-                    { label: '🔤 Change "How" to small "how"', isCorrect: false },
-                    { label: '➕ Add a comma after How', isCorrect: false }
-                ]
-            },
-            {
-                badSentence: 'Finally mix the ham with vegetables.',
-                errorType: 'Missing Comma After Adverb of Sequence (順序副詞後漏了逗號)',
-                fixedSentence: 'Finally, mix the ham with vegetables.',
-                options: [
-                    { label: '✏️ Add a comma after "Finally" (逗號 ,)', isCorrect: true },
-                    { label: '❓ Change "." to "?"', isCorrect: false },
-                    { label: '🔤 Change "mix" to BIG "Mix"', isCorrect: false }
-                ]
-            },
-            {
-                badSentence: 'Then, Stir-fry the ham and rice.',
-                errorType: 'Middle Verb Should Be Lowercase (句中動詞用小寫 s)',
-                fixedSentence: 'Then, stir-fry the ham and rice.',
-                options: [
-                    { label: '🔡 Change "Stir-fry" to small "stir-fry"', isCorrect: true },
-                    { label: '❓ Change "." to "?"', isCorrect: false },
-                    { label: '🔤 Change "Then" to small "then"', isCorrect: false }
-                ]
-            }
-        ];
-
-        function launchFindErrorMiniGame() {
-            const challenge = FIND_ERROR_CHALLENGES[Math.floor(Math.random() * FIND_ERROR_CHALLENGES.length)];
-            const shuffledOpts = [...challenge.options].sort(() => Math.random() - 0.5);
-
-            document.getElementById('luckyDrawHeaderTitle').innerText = '🔍 Mini-Game 1: Find the Sentence Error! (找找錯處)';
-            document.getElementById('luckyDrawHeaderSub').innerText = 'Spot the capitalisation or punctuation mistake to win +25 bonus points!';
-
-            const stage = document.getElementById('luckyDrawStage');
-            stage.innerHTML = `
-                <div class="w-full max-w-2xl bg-rose-50/70 border-3 border-rose-300 rounded-3xl p-5 flex flex-col items-center gap-4 animate-flip-reveal">
-                    <div class="flex items-center gap-2">
-                        <span class="bg-rose-600 text-white font-black text-base px-3.5 py-1 rounded-full">🕵️ Detective Challenge</span>
-                        <button type="button" onclick="speak('${challenge.fixedSentence}')" class="bg-white border border-rose-300 text-rose-900 font-black text-base px-3 py-1 rounded-xl btn-bounce">🔊 hear sentence</button>
-                    </div>
-
-                    <div id="findErrSentenceBox" class="w-full bg-white border-4 border-rose-200 rounded-2xl p-4 text-center text-2xl md:text-3xl font-black text-slate-900 shadow-sm">
-                        "${challenge.badSentence}"
-                    </div>
-
-                    <div class="w-full grid grid-cols-1 gap-2.5">
-                        ${shuffledOpts.map(opt => `
-                            <button type="button" onclick="handleFindErrorAnswer(${opt.isCorrect}, '${challenge.fixedSentence.replace(/'/g, "\\'")}', '${challenge.errorType.replace(/'/g, "\\'")}', this)" class="w-full bg-white hover:bg-amber-50 border-2 border-slate-300 hover:border-amber-500 text-slate-900 font-black text-lg md:text-xl py-3 px-4 rounded-2xl shadow-sm btn-bounce text-left">
-                                ${opt.label}
-                            </button>
-                        `).join('')}
-                    </div>
-                </div>
-            `;
-            speak('Mini-game! Find the mistake in this sentence!');
-        }
-
-        function handleFindErrorAnswer(isCorrect, fixedSentence, errorType, btnEl) {
-            const banner = document.getElementById('luckyDrawBanner');
-            if (isCorrect) {
-                addScore(25);
-                playSFX('correct');
-                if (typeof confetti === 'function') confetti({ particleCount: 75, spread: 80, origin: { y: 0.55 } });
-                document.getElementById('findErrSentenceBox').innerHTML = `✅ "${fixedSentence}"`;
-                document.getElementById('findErrSentenceBox').classList.add('border-emerald-500', 'bg-emerald-50');
-                btnEl.classList.add('bg-emerald-500', 'text-white', 'border-emerald-700');
-
-                banner.className = 'rounded-2xl border-2 border-emerald-500 bg-emerald-100 text-emerald-950 px-4 py-2.5 text-base md:text-lg font-black text-center flex items-center justify-between gap-2';
-                banner.innerHTML = `
-                    <span>🎉 Awesome Detective! (+25 pts) ${errorType}</span>
-                    <button type="button" onclick="closeLuckyDrawAndResume()" class="bg-emerald-600 text-white px-4 py-1.5 rounded-xl font-black btn-bounce shrink-0">continue ▶</button>
-                `;
-                banner.classList.remove('hidden');
-                speak(`Great job! ${fixedSentence}`);
-            } else {
-                playSFX('wrong');
-                btnEl.classList.add('bg-rose-500', 'text-white', 'border-rose-700');
-                speak('Try again! Look at the capital letter, comma, and end mark.');
-                setTimeout(() => btnEl.classList.remove('bg-rose-500', 'text-white', 'border-rose-700'), 800);
-            }
-        }
-
-        const RHYTHM_CHALLENGES = [
-            {
-                sentence: 'First, / cut the ham / into small pieces.',
-                beats: ['👏 First,', '👏 cut the ham', '👏 into small pieces.'],
-                question: 'Where do we pause with a comma ( , ) in this rhythm?',
-                options: [
-                    { label: '⏸️ Right after "First," (第一拍後停頓)', isCorrect: true },
-                    { label: '⏸️ Right after "cut"', isCorrect: false },
-                    { label: '⏸️ Right after "into"', isCorrect: false }
-                ]
-            },
-            {
-                sentence: 'Finally, / put the fried rice / on the plate.',
-                beats: ['👏 Finally,', '👏 put the fried rice', '👏 on the plate.'],
-                question: 'Which word starts this sentence with a BIG capital letter?',
-                options: [
-                    { label: '🔤 Finally, (句首大寫 F)', isCorrect: true },
-                    { label: '🔤 Fried', isCorrect: false },
-                    { label: '🔤 Plate', isCorrect: false }
-                ]
-            },
-            {
-                sentence: 'How do you / make / fried rice?',
-                beats: ['👏 How do you', '👏 make', '👏 fried rice?'],
-                question: 'What punctuation mark finishes this question rhythm?',
-                options: [
-                    { label: '❓ A question mark ( ? )', isCorrect: true },
-                    { label: '⚪ A full stop ( . )', isCorrect: false },
-                    { label: '✏️ Only a comma ( , )', isCorrect: false }
-                ]
-            }
-        ];
-
-        function launchRhythmClapMiniGame() {
-            const item = RHYTHM_CHALLENGES[Math.floor(Math.random() * RHYTHM_CHALLENGES.length)];
-            const shuffledOpts = [...item.options].sort(() => Math.random() - 0.5);
-
-            document.getElementById('luckyDrawHeaderTitle').innerText = '🥁 Mini-Game 2: Sentence Rhythm Clap! (節奏讀句子)';
-            document.getElementById('luckyDrawHeaderSub').innerText = 'Tap each rhythm beat to clap & read, then answer to win +25 points!';
-
-            const stage = document.getElementById('luckyDrawStage');
-            stage.innerHTML = `
-                <div class="w-full max-w-2xl bg-amber-50/80 border-3 border-amber-300 rounded-3xl p-5 flex flex-col items-center gap-4 animate-flip-reveal">
-                    <div class="flex flex-wrap items-center justify-center gap-2.5">
-                        ${item.beats.map((b, i) => `
-                            <button type="button" onclick="playSFX('coin'); speak('${b.replace('👏 ', '')}'); this.classList.add('bg-amber-300', 'scale-105'); setTimeout(()=>this.classList.remove('bg-amber-300', 'scale-105'), 450);" class="bg-white hover:bg-amber-100 border-3 border-amber-400 text-slate-900 font-black text-xl md:text-2xl px-4 py-3 rounded-2xl shadow btn-bounce transition">
-                                ${b}
-                            </button>
-                        `).join('')}
-                    </div>
-
-                    <p class="text-lg md:text-xl font-black text-indigo-950 text-center">${item.question}</p>
-
-                    <div class="w-full grid grid-cols-1 gap-2.5">
-                        ${shuffledOpts.map(opt => `
-                            <button type="button" onclick="handleRhythmAnswer(${opt.isCorrect}, this)" class="w-full bg-white hover:bg-sky-50 border-2 border-slate-300 hover:border-sky-500 text-slate-900 font-black text-lg md:text-xl py-3 px-4 rounded-2xl shadow-sm btn-bounce text-left">
-                                ${opt.label}
-                            </button>
-                        `).join('')}
-                    </div>
-                </div>
-            `;
-            speak(`Rhythm clap challenge! Tap the beats and answer: ${item.question}`);
-        }
-
-        function handleRhythmAnswer(isCorrect, btnEl) {
-            const banner = document.getElementById('luckyDrawBanner');
-            if (isCorrect) {
-                addScore(25);
-                playSFX('correct');
-                if (typeof confetti === 'function') confetti({ particleCount: 75, spread: 80, origin: { y: 0.55 } });
-                btnEl.classList.add('bg-emerald-500', 'text-white', 'border-emerald-700');
-
-                banner.className = 'rounded-2xl border-2 border-emerald-500 bg-emerald-100 text-emerald-950 px-4 py-2.5 text-base md:text-lg font-black text-center flex items-center justify-between gap-2';
-                banner.innerHTML = `
-                    <span>🥁 Super Rhythm &amp; Grammar! (+25 pts)</span>
-                    <button type="button" onclick="closeLuckyDrawAndResume()" class="bg-emerald-600 text-white px-4 py-1.5 rounded-xl font-black btn-bounce shrink-0">continue ▶</button>
-                `;
-                banner.classList.remove('hidden');
-                speak('Super rhythm! You earned 25 bonus points!');
-            } else {
-                playSFX('wrong');
-                btnEl.classList.add('bg-rose-500', 'text-white', 'border-rose-700');
-                speak('Try again! Tap the beat cards to listen.');
-                setTimeout(() => btnEl.classList.remove('bg-rose-500', 'text-white', 'border-rose-700'), 800);
-            }
-        }
-
+        /* ---------------------------------------------------------------------
+           MINI-GAME 1: 🔨 WHACK-A-MOLE CHEF
+        --------------------------------------------------------------------- */
         function stopWhackAMoleTimer() {
             if (whackAMoleInterval) {
                 clearInterval(whackAMoleInterval);
                 whackAMoleInterval = null;
             }
+            if (whackAMoleTimerInterval) {
+                clearInterval(whackAMoleTimerInterval);
+                whackAMoleTimerInterval = null;
+            }
         }
 
-        function launchWhackAMoleMiniGame() {
-            stopWhackAMoleTimer();
+        function launchWhackAMoleChefGame() {
+            stopAllLuckyDrawTimers();
             whackAMoleScore = 0;
+            whackAMoleTimeLeft = 20;
 
-            const targets = [
-                { rule: 'Tap ONLY Cooking Verbs! (只拍打烹飪動詞！)', good: ['cut', 'mix', 'boil', 'stir-fry', 'roll', 'spread'], bad: ['ham', 'rice', 'First,', 'lettuce', 'cheese'] },
-                { rule: 'Tap ONLY Adverbs of Sequence! (只拍打順序副詞！)', good: ['First,', 'Next,', 'Then,', 'Finally,'], bad: ['cut', 'rice', 'ham', 'boil', 'mix'] },
-                { rule: 'Tap ONLY Food Nouns! (只拍打食物名詞！)', good: ['ham', 'rice', 'lettuce', 'cheese', 'carrots', 'tomatoes'], bad: ['First,', 'Finally,', 'stir-fry', 'boil', 'cut'] }
-            ];
-            const mission = targets[Math.floor(Math.random() * targets.length)];
+            const foodWords = ['lettuce', 'tomatoes', 'carrots', 'cucumbers', 'cheese', 'ham', 'rice', 'seaweed'];
+            const verbWords = ['stir-fry', 'fry', 'boil', 'steam', 'mix', 'cut', 'roll', 'spread'];
+            const targetIsVerb = Math.random() < 0.5;
+            const mission = targetIsVerb
+                ? { rule: 'Whack ONLY Cooking Verbs! (只拍打烹飪動詞！)', good: verbWords, bad: foodWords }
+                : { rule: 'Whack ONLY Food Ingredients! (只拍打食物名詞！)', good: foodWords, bad: verbWords };
 
-            document.getElementById('luckyDrawHeaderTitle').innerText = '🐹 Mini-Game 3: Word Whack-a-Mole! (打地鼠詞彙挑戰)';
+            document.getElementById('luckyDrawHeaderTitle').innerText = '🔨 Whack-a-Mole Chef! • 廚師打地鼠大挑戰';
             document.getElementById('luckyDrawHeaderSub').innerText = mission.rule;
 
             const stage = document.getElementById('luckyDrawStage');
             stage.innerHTML = `
-                <div class="w-full max-w-2xl bg-emerald-50/80 border-3 border-emerald-300 rounded-3xl p-4 flex flex-col items-center gap-3 animate-flip-reveal">
-                    <div class="w-full flex items-center justify-between gap-2 bg-white px-4 py-2 rounded-2xl border border-emerald-200">
+                <div class="w-full max-w-2xl bg-emerald-50/85 border-3 border-emerald-300 rounded-3xl p-4 flex flex-col items-center gap-3 animate-flip-reveal">
+                    <div class="w-full flex flex-wrap items-center justify-between gap-2 bg-white px-4 py-2 rounded-2xl border border-emerald-200">
                         <span class="text-base md:text-lg font-black text-emerald-950">${mission.rule}</span>
-                        <span id="moleScoreBadge" class="bg-amber-300 text-amber-950 font-black text-base md:text-lg px-3.5 py-1 rounded-xl">
-                            Hits: 0 / 3
-                        </span>
+                        <div class="flex items-center gap-2">
+                            <span id="moleTimerBadge" class="bg-sky-100 text-sky-900 font-black text-base px-3 py-1 rounded-xl">⏱️ 20s</span>
+                            <span id="moleScoreBadge" class="bg-amber-300 text-amber-950 font-black text-base md:text-lg px-3.5 py-1 rounded-xl">
+                                Hits: 0 / 4
+                            </span>
+                        </div>
                     </div>
 
                     <div class="w-full grid grid-cols-3 gap-3 md:gap-4 py-1">
                         ${[0, 1, 2, 3, 4, 5].map(i => `
                             <div class="mole-hole rounded-3xl h-24 md:h-28 flex items-end justify-center p-2 relative overflow-hidden">
-                                <button type="button" id="moleSlot-${i}" class="hidden w-full h-20 md:h-24 bg-amber-300 hover:bg-amber-200 border-3 border-amber-600 text-slate-900 font-black text-lg md:text-2xl rounded-2xl shadow-md btn-bounce flex flex-col items-center justify-center leading-tight">
+                                <button type="button" id="moleSlot-${i}" class="hidden w-full h-20 md:h-24 bg-amber-300 hover:bg-amber-200 border-3 border-amber-600 text-slate-900 font-black text-base md:text-xl rounded-2xl shadow-md btn-bounce flex flex-col items-center justify-center leading-tight px-1">
                                 </button>
                             </div>
                         `).join('')}
@@ -4031,15 +3939,33 @@
                 </div>
             `;
 
-            speak(`Word whack a mole! ${mission.rule}`);
+            speak(`Whack a mole chef! ${mission.rule}`);
+
+            const finishWhackGame = (won) => {
+                stopWhackAMoleTimer();
+                for (let i = 0; i < 6; i++) {
+                    const slot = document.getElementById(`moleSlot-${i}`);
+                    if (slot) slot.classList.add('hidden');
+                }
+                if (won && typeof confetti === 'function') {
+                    confetti({ particleCount: 85, spread: 80, origin: { y: 0.55 } });
+                }
+                const banner = document.getElementById('luckyDrawBanner');
+                banner.className = 'rounded-2xl border-2 border-emerald-500 bg-emerald-100 text-emerald-950 px-4 py-2.5 text-base md:text-lg font-black text-center flex items-center justify-between gap-2';
+                banner.innerHTML = `
+                    <span>${won ? '🎉 Master Chef Whacker! (+20 pts earned)' : '⏱️ Time up! Great effort Chef!'}</span>
+                    <button type="button" onclick="closeLuckyDrawAndResume()" class="bg-emerald-600 text-white px-4 py-1.5 rounded-xl font-black btn-bounce shrink-0">resume lesson ▶</button>
+                `;
+                banner.classList.remove('hidden');
+                speak(won ? 'Master chef whacker! Great job!' : 'Time is up! Let us resume our lesson!');
+            };
 
             const spawnMole = () => {
                 for (let i = 0; i < 6; i++) {
                     const slot = document.getElementById(`moleSlot-${i}`);
                     if (slot) slot.classList.add('hidden');
                 }
-                const activeCount = 2;
-                const indices = [0, 1, 2, 3, 4, 5].sort(() => Math.random() - 0.5).slice(0, activeCount);
+                const indices = [0, 1, 2, 3, 4, 5].sort(() => Math.random() - 0.5).slice(0, 2);
 
                 indices.forEach((slotIdx, idx) => {
                     const slot = document.getElementById(`moleSlot-${slotIdx}`);
@@ -4048,45 +3974,450 @@
                     const pool = isGood ? mission.good : mission.bad;
                     const word = pool[Math.floor(Math.random() * pool.length)];
 
-                    slot.innerHTML = `<span class="text-xl md:text-2xl">🐹</span><span>${word}</span>`;
+                    slot.innerHTML = `<span class="text-xl md:text-2xl">👨‍🍳🐹</span><span class="truncate max-w-full">${word}</span>`;
                     slot.classList.remove('hidden');
                     slot.onclick = () => {
                         if (isGood) {
                             whackAMoleScore++;
-                            addScore(10);
+                            addScore(5);
                             playSFX('coin');
                             speak(word);
                             slot.classList.add('hidden');
                             const badge = document.getElementById('moleScoreBadge');
-                            if (badge) badge.innerText = `Hits: ${whackAMoleScore} / 3`;
+                            if (badge) badge.innerText = `Hits: ${whackAMoleScore} / 4`;
 
-                            if (whackAMoleScore >= 3) {
-                                stopWhackAMoleTimer();
-                                if (typeof confetti === 'function') confetti({ particleCount: 85, spread: 80, origin: { y: 0.55 } });
-                                const banner = document.getElementById('luckyDrawBanner');
-                                banner.className = 'rounded-2xl border-2 border-emerald-500 bg-emerald-100 text-emerald-950 px-4 py-2.5 text-base md:text-lg font-black text-center flex items-center justify-between gap-2';
-                                banner.innerHTML = `
-                                    <span>🎉 Whack-a-Mole Champion! (+30 pts total)</span>
-                                    <button type="button" onclick="closeLuckyDrawAndResume()" class="bg-emerald-600 text-white px-4 py-1.5 rounded-xl font-black btn-bounce shrink-0">continue ▶</button>
-                                `;
-                                banner.classList.remove('hidden');
-                                speak('Whack a mole champion! Great job!');
+                            if (whackAMoleScore >= 4) {
+                                finishWhackGame(true);
                             }
                         } else {
                             playSFX('wrong');
-                            speak(`Oops! ${word} is not the target. ${mission.rule}`);
-                            slot.classList.add('bg-rose-400', 'text-white');
+                            speak(`Oops! ${word} is not a target.`);
+                            slot.classList.add('bg-rose-500', 'text-white');
                             setTimeout(() => {
-                                slot.classList.remove('bg-rose-400', 'text-white');
+                                slot.classList.remove('bg-rose-500', 'text-white');
                                 slot.classList.add('hidden');
-                            }, 500);
+                            }, 450);
                         }
                     };
                 });
             };
 
             spawnMole();
-            whackAMoleInterval = setInterval(spawnMole, 1950);
+            whackAMoleInterval = setInterval(spawnMole, 1850);
+            whackAMoleTimerInterval = setInterval(() => {
+                whackAMoleTimeLeft--;
+                const timerBadge = document.getElementById('moleTimerBadge');
+                if (timerBadge) timerBadge.innerText = `⏱️ ${whackAMoleTimeLeft}s`;
+                if (whackAMoleTimeLeft <= 0) {
+                    finishWhackGame(whackAMoleScore >= 4);
+                }
+            }, 1000);
+        }
+
+        /* ---------------------------------------------------------------------
+           MINI-GAME 2: 🧠 MEMORY MATCH CARDS
+        --------------------------------------------------------------------- */
+        function launchMemoryMatchMiniGame() {
+            stopAllLuckyDrawTimers();
+            const pool = [...(VOCAB_DATA[state.category] || ALL_FOOD_ITEMS)].sort(() => Math.random() - 0.5);
+            const chosenWords = pool.slice(0, 4); // 4 pairs = 8 cards (4x2 SEN-friendly grid)
+
+            memCards = [];
+            chosenWords.forEach((word, pairIdx) => {
+                memCards.push({ id: `${pairIdx}-pic`, pairId: pairIdx, kind: 'pic', word, matched: false, flipped: false });
+                memCards.push({ id: `${pairIdx}-txt`, pairId: pairIdx, kind: 'txt', word, matched: false, flipped: false });
+            });
+            memCards.sort(() => Math.random() - 0.5);
+            memFlipped = [];
+            memMatchedCount = 0;
+            memLocked = false;
+
+            document.getElementById('luckyDrawHeaderTitle').innerText = '🧠 Memory Match Cards! • 記憶配對挑戰';
+            document.getElementById('luckyDrawHeaderSub').innerText = 'Match all 4 picture-and-word pairs to earn +20 points!';
+
+            renderMemoryMatchBoard();
+            speak('Memory match cards! Match each picture with its English word!');
+        }
+
+        function renderMemoryMatchBoard() {
+            const stage = document.getElementById('luckyDrawStage');
+            stage.innerHTML = `
+                <div class="w-full max-w-3xl bg-indigo-50/85 border-3 border-indigo-300 rounded-3xl p-4 flex flex-col items-center gap-3 animate-pop-in">
+                    <div class="w-full flex items-center justify-between bg-white px-4 py-2 rounded-2xl border border-indigo-200">
+                        <span class="text-base md:text-lg font-black text-indigo-950">Match Picture + Word Pairs!</span>
+                        <span class="bg-indigo-600 text-white font-black text-base px-3.5 py-1 rounded-xl">Pairs: ${memMatchedCount} / 4</span>
+                    </div>
+
+                    <div class="w-full grid grid-cols-4 gap-2.5 md:gap-3.5">
+                        ${memCards.map((c, idx) => {
+                            if (c.matched) {
+                                return `
+                                    <div class="h-24 sm:h-28 md:h-32 bg-emerald-100 border-3 border-emerald-500 rounded-2xl p-2 flex flex-col items-center justify-center shadow-sm">
+                                        ${c.kind === 'pic'
+                                            ? `<div class="w-16 h-16 md:w-20 md:h-20">${SVG_GRAPHICS[c.word] || SVG_GRAPHICS['rice']}</div>`
+                                            : `<span class="text-base sm:text-lg md:text-xl font-black text-emerald-950 text-center leading-tight">${c.word}</span>`
+                                        }
+                                    </div>
+                                `;
+                            }
+                            if (c.flipped) {
+                                return `
+                                    <div class="h-24 sm:h-28 md:h-32 bg-white border-3 border-amber-400 rounded-2xl p-2 flex flex-col items-center justify-center shadow-md animate-flip-reveal">
+                                        ${c.kind === 'pic'
+                                            ? `<div class="w-16 h-16 md:w-20 md:h-20">${SVG_GRAPHICS[c.word] || SVG_GRAPHICS['rice']}</div>`
+                                            : `<span class="text-base sm:text-lg md:text-xl font-black text-slate-900 text-center leading-tight">${c.word}</span>`
+                                        }
+                                    </div>
+                                `;
+                            }
+                            return `
+                                <button type="button" onclick="flipMemoryCard(${idx})" class="h-24 sm:h-28 md:h-32 bg-gradient-to-br from-indigo-500 to-purple-600 hover:brightness-110 border-3 border-white rounded-2xl shadow-md btn-bounce flex items-center justify-center text-3xl md:text-4xl text-white font-black">
+                                    🧠
+                                </button>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        function flipMemoryCard(idx) {
+            if (memLocked) return;
+            const card = memCards[idx];
+            if (!card || card.flipped || card.matched) return;
+
+            card.flipped = true;
+            playSFX('coin');
+            speak(card.word);
+            memFlipped.push(idx);
+            renderMemoryMatchBoard();
+
+            if (memFlipped.length === 2) {
+                memLocked = true;
+                const [i1, i2] = memFlipped;
+                const c1 = memCards[i1];
+                const c2 = memCards[i2];
+
+                if (c1.pairId === c2.pairId) {
+                    setTimeout(() => {
+                        c1.matched = true;
+                        c2.matched = true;
+                        memFlipped = [];
+                        memMatchedCount++;
+                        memLocked = false;
+                        addScore(5);
+                        playSFX('correct');
+                        renderMemoryMatchBoard();
+
+                        if (memMatchedCount >= 4) {
+                            if (typeof confetti === 'function') confetti({ particleCount: 85, spread: 80, origin: { y: 0.55 } });
+                            const banner = document.getElementById('luckyDrawBanner');
+                            banner.className = 'rounded-2xl border-2 border-emerald-500 bg-emerald-100 text-emerald-950 px-4 py-2.5 text-base md:text-lg font-black text-center flex items-center justify-between gap-2';
+                            banner.innerHTML = `
+                                <span>🧠 Memory Match Master! (+20 pts earned)</span>
+                                <button type="button" onclick="closeLuckyDrawAndResume()" class="bg-emerald-600 text-white px-4 py-1.5 rounded-xl font-black btn-bounce shrink-0">resume lesson ▶</button>
+                            `;
+                            banner.classList.remove('hidden');
+                            speak('Memory match master! Well done!');
+                        }
+                    }, 550);
+                } else {
+                    setTimeout(() => {
+                        c1.flipped = false;
+                        c2.flipped = false;
+                        memFlipped = [];
+                        memLocked = false;
+                        playSFX('wrong');
+                        renderMemoryMatchBoard();
+                    }, 850);
+                }
+            }
+        }
+
+        /* ---------------------------------------------------------------------
+           MINI-GAME 3: ⭕❌ TIC TAC TOE CHALLENGE
+        --------------------------------------------------------------------- */
+        function launchTicTacToeMiniGame() {
+            stopAllLuckyDrawTimers();
+            tttBoard = Array(9).fill(null); // 'X' = Student, 'O' = Chef Bot
+            tttOver = false;
+
+            document.getElementById('luckyDrawHeaderTitle').innerText = '⭕❌ Tic Tac Toe Challenge! • 井字過三關';
+            document.getElementById('luckyDrawHeaderSub').innerText = 'You are ❌! Get 3 in a row against Chef Bot ⭕ to win +20 points!';
+
+            renderTicTacToeBoard('Your turn! Tap any square to place ❌');
+            speak('Tic tac toe challenge! You are X. Get three in a row!');
+        }
+
+        function renderTicTacToeBoard(statusMsg) {
+            const stage = document.getElementById('luckyDrawStage');
+            stage.innerHTML = `
+                <div class="w-full max-w-md bg-sky-50/90 border-3 border-sky-300 rounded-3xl p-4 flex flex-col items-center gap-3 animate-pop-in">
+                    <div class="w-full bg-white border border-sky-200 rounded-2xl px-4 py-2 text-center text-base md:text-lg font-black text-sky-950">
+                        ${statusMsg}
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-2.5 bg-sky-200 p-3 rounded-3xl border-2 border-sky-400 shadow-inner">
+                        ${tttBoard.map((cell, idx) => `
+                            <button type="button" ${cell || tttOver ? 'disabled' : ''} onclick="handleTicTacToeMove(${idx})" class="w-20 h-20 sm:w-24 sm:h-24 bg-white hover:bg-sky-50 rounded-2xl shadow-md border-2 border-sky-300 flex items-center justify-center text-4xl sm:text-5xl font-black btn-bounce">
+                                ${cell === 'X' ? '❌' : cell === 'O' ? '⭕' : ''}
+                            </button>
+                        `).join('')}
+                    </div>
+
+                    ${tttOver ? `
+                        <button type="button" onclick="launchTicTacToeMiniGame()" class="bg-sky-600 hover:bg-sky-700 text-white font-black text-base px-4 py-1.5 rounded-xl btn-bounce">
+                            ↻ play again
+                        </button>
+                    ` : ''}
+                </div>
+            `;
+        }
+
+        function checkTicTacToeWinner(b) {
+            const lines = [
+                [0, 1, 2], [3, 4, 5], [6, 7, 8],
+                [0, 3, 6], [1, 4, 7], [2, 5, 8],
+                [0, 4, 8], [2, 4, 6]
+            ];
+            for (const [a, c, d] of lines) {
+                if (b[a] && b[a] === b[c] && b[a] === b[d]) return b[a];
+            }
+            if (b.every(cell => cell !== null)) return 'DRAW';
+            return null;
+        }
+
+        function handleTicTacToeMove(idx) {
+            if (tttOver || tttBoard[idx]) return;
+            tttBoard[idx] = 'X';
+            playSFX('coin');
+
+            let result = checkTicTacToeWinner(tttBoard);
+            if (result) {
+                finishTicTacToe(result);
+                return;
+            }
+
+            // Chef Bot move (SEN-friendly: blocks obvious threats 65% of the time, otherwise playful random)
+            const emptyIndices = tttBoard.map((v, i) => v === null ? i : null).filter(v => v !== null);
+            let botMove = null;
+            if (Math.random() < 0.65) {
+                for (const candidate of emptyIndices) {
+                    const copy = [...tttBoard];
+                    copy[candidate] = 'O';
+                    if (checkTicTacToeWinner(copy) === 'O') { botMove = candidate; break; }
+                }
+                if (botMove === null) {
+                    for (const candidate of emptyIndices) {
+                        const copy = [...tttBoard];
+                        copy[candidate] = 'X';
+                        if (checkTicTacToeWinner(copy) === 'X') { botMove = candidate; break; }
+                    }
+                }
+            }
+            if (botMove === null && emptyIndices.length > 0) {
+                botMove = emptyIndices[Math.floor(Math.random() * emptyIndices.length)];
+            }
+            if (botMove !== null) {
+                tttBoard[botMove] = 'O';
+            }
+
+            result = checkTicTacToeWinner(tttBoard);
+            if (result) {
+                finishTicTacToe(result);
+            } else {
+                renderTicTacToeBoard('Your turn! Tap any empty square ❌');
+            }
+        }
+
+        function finishTicTacToe(result) {
+            tttOver = true;
+            const banner = document.getElementById('luckyDrawBanner');
+            if (result === 'X') {
+                addScore(20);
+                playSFX('fanfare');
+                if (typeof confetti === 'function') confetti({ particleCount: 85, spread: 80, origin: { y: 0.55 } });
+                renderTicTacToeBoard('🎉 You won! 3 ❌ in a row!');
+                banner.className = 'rounded-2xl border-2 border-emerald-500 bg-emerald-100 text-emerald-950 px-4 py-2.5 text-base md:text-lg font-black text-center flex items-center justify-between gap-2';
+                banner.innerHTML = `
+                    <span>🎉 Tic Tac Toe Winner! (+20 pts earned)</span>
+                    <button type="button" onclick="closeLuckyDrawAndResume()" class="bg-emerald-600 text-white px-4 py-1.5 rounded-xl font-black btn-bounce shrink-0">resume lesson ▶</button>
+                `;
+                banner.classList.remove('hidden');
+                speak('You won Tic Tac Toe! Plus twenty points!');
+            } else if (result === 'DRAW') {
+                addScore(10);
+                playSFX('correct');
+                renderTicTacToeBoard('🤝 Tie Game! Great match!');
+                banner.className = 'rounded-2xl border-2 border-sky-500 bg-sky-100 text-sky-950 px-4 py-2.5 text-base md:text-lg font-black text-center flex items-center justify-between gap-2';
+                banner.innerHTML = `
+                    <span>🤝 Tie Game! (+10 pts for great play)</span>
+                    <button type="button" onclick="closeLuckyDrawAndResume()" class="bg-emerald-600 text-white px-4 py-1.5 rounded-xl font-black btn-bounce shrink-0">resume lesson ▶</button>
+                `;
+                banner.classList.remove('hidden');
+                speak('Tie game! Plus ten points!');
+            } else {
+                playSFX('wrong');
+                renderTicTacToeBoard('⭕ Chef Bot got 3 in a row! Try again or resume!');
+                banner.className = 'rounded-2xl border-2 border-amber-500 bg-amber-100 text-amber-950 px-4 py-2.5 text-base md:text-lg font-black text-center flex items-center justify-between gap-2';
+                banner.innerHTML = `
+                    <span>⭕ Chef Bot won this round! Tap Play Again or Resume!</span>
+                    <button type="button" onclick="closeLuckyDrawAndResume()" class="bg-emerald-600 text-white px-4 py-1.5 rounded-xl font-black btn-bounce shrink-0">resume lesson ▶</button>
+                `;
+                banner.classList.remove('hidden');
+                speak('Chef Bot won! You can play again or resume your lesson.');
+            }
+        }
+
+        /* ---------------------------------------------------------------------
+           MINI-GAME 4: 🌀 SERIOUSLY IMPOSSIBLE MAZE (Touch D-Pad + Keyboard)
+        --------------------------------------------------------------------- */
+        function generateSolvableMaze(size) {
+            // Recursive backtracker on an odd-dimension grid (guaranteed solvable path!)
+            const grid = Array.from({ length: size }, () => Array(size).fill(1));
+            function carve(r, c) {
+                grid[r][c] = 0;
+                const dirs = [[-2, 0], [2, 0], [0, -2], [0, 2]].sort(() => Math.random() - 0.5);
+                for (const [dr, dc] of dirs) {
+                    const nr = r + dr;
+                    const nc = c + dc;
+                    if (nr > 0 && nr < size - 1 && nc > 0 && nc < size - 1 && grid[nr][nc] === 1) {
+                        grid[r + dr / 2][c + dc / 2] = 0;
+                        carve(nr, nc);
+                    }
+                }
+            }
+            carve(1, 1);
+            // Add 4 extra loop openings so it feels tricky yet fair and navigable for SEN students
+            for (let k = 0; k < 4; k++) {
+                const rr = 2 + Math.floor(Math.random() * (size - 4));
+                const cc = 2 + Math.floor(Math.random() * (size - 4));
+                if (rr !== 1 || cc !== 1) grid[rr][cc] = 0;
+            }
+            grid[1][1] = 0;
+            grid[size - 2][size - 2] = 0;
+            return grid;
+        }
+
+        function launchImpossibleMazeMiniGame() {
+            stopAllLuckyDrawTimers();
+            activeLuckyMiniGame = 'maze';
+            mazeSize = 15;
+            mazeGrid = generateSolvableMaze(mazeSize);
+            mazePlayer = { r: 1, c: 1 };
+            mazeGoal = { r: mazeSize - 2, c: mazeSize - 2 };
+            mazeMoves = 0;
+            mazeSolved = false;
+
+            document.getElementById('luckyDrawHeaderTitle').innerText = '🌀 Seriously Impossible Maze! • 終極迷宮大挑戰';
+            document.getElementById('luckyDrawHeaderSub').innerText = 'Guide 🧑‍🍳 to the 🏆 Golden Trophy using Arrow Keys / WASD or the Touch D-Pad!';
+
+            const stage = document.getElementById('luckyDrawStage');
+            stage.innerHTML = `
+                <div class="w-full max-w-3xl bg-rose-50/85 border-3 border-rose-300 rounded-3xl p-3 md:p-4 flex flex-col md:flex-row items-center justify-center gap-4 animate-pop-in">
+                    <!-- Maze Canvas -->
+                    <div class="flex flex-col items-center gap-2 shrink-0">
+                        <canvas id="impossibleMazeCanvas" width="300" height="300" class="w-64 h-64 sm:w-72 sm:h-72 bg-slate-900 rounded-2xl border-4 border-rose-500 shadow-lg"></canvas>
+                        <div class="flex items-center gap-2 text-sm font-black text-slate-700">
+                            <span id="mazeMovesBadge" class="bg-white border border-rose-300 px-3 py-1 rounded-xl">👣 Moves: 0</span>
+                            <button type="button" onclick="launchImpossibleMazeMiniGame()" class="bg-white hover:bg-rose-100 border border-rose-300 text-rose-900 px-3 py-1 rounded-xl btn-bounce">↻ new maze</button>
+                        </div>
+                    </div>
+
+                    <!-- Touch D-Pad + Instructions -->
+                    <div class="flex flex-col items-center justify-center gap-3">
+                        <div class="bg-white border-2 border-rose-200 rounded-2xl p-3 text-center max-w-xs">
+                            <p class="text-base md:text-lg font-black text-rose-950">Reach 🏆 to win +30 Points!</p>
+                            <p class="text-xs md:text-sm font-bold text-slate-600 mt-0.5">Use Keyboard (↑ ↓ ← → / W A S D) or tap the D-Pad buttons below:</p>
+                        </div>
+
+                        <!-- Tactile SEN Touch D-Pad -->
+                        <div class="grid grid-cols-3 gap-2 select-none">
+                            <div></div>
+                            <button type="button" onclick="moveImpossibleMaze(-1, 0)" class="touch-btn w-16 h-16 bg-slate-800 hover:bg-slate-700 active:bg-rose-600 text-white font-black text-3xl rounded-2xl shadow-md border-b-4 border-slate-950 flex items-center justify-center" aria-label="Move Up">▲</button>
+                            <div></div>
+                            <button type="button" onclick="moveImpossibleMaze(0, -1)" class="touch-btn w-16 h-16 bg-slate-800 hover:bg-slate-700 active:bg-rose-600 text-white font-black text-3xl rounded-2xl shadow-md border-b-4 border-slate-950 flex items-center justify-center" aria-label="Move Left">◀</button>
+                            <div class="w-16 h-16 bg-rose-100 border-2 border-rose-300 rounded-2xl flex items-center justify-center text-2xl">🧭</div>
+                            <button type="button" onclick="moveImpossibleMaze(0, 1)" class="touch-btn w-16 h-16 bg-slate-800 hover:bg-slate-700 active:bg-rose-600 text-white font-black text-3xl rounded-2xl shadow-md border-b-4 border-slate-950 flex items-center justify-center" aria-label="Move Right">▶</button>
+                            <div></div>
+                            <button type="button" onclick="moveImpossibleMaze(1, 0)" class="touch-btn w-16 h-16 bg-slate-800 hover:bg-slate-700 active:bg-rose-600 text-white font-black text-3xl rounded-2xl shadow-md border-b-4 border-slate-950 flex items-center justify-center" aria-label="Move Down">▼</button>
+                            <div></div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            drawImpossibleMaze();
+            speak('Seriously impossible maze! Guide the chef to the trophy using the D pad or arrow keys!');
+        }
+
+        function drawImpossibleMaze() {
+            const canvas = document.getElementById('impossibleMazeCanvas');
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            const cellSize = canvas.width / mazeSize;
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            for (let r = 0; r < mazeSize; r++) {
+                for (let c = 0; c < mazeSize; c++) {
+                    const x = c * cellSize;
+                    const y = r * cellSize;
+                    if (mazeGrid[r][c] === 1) {
+                        ctx.fillStyle = '#1e1b4b';
+                        ctx.fillRect(x, y, cellSize, cellSize);
+                        ctx.strokeStyle = '#312e81';
+                        ctx.lineWidth = 1;
+                        ctx.strokeRect(x + 0.5, y + 0.5, cellSize - 1, cellSize - 1);
+                    } else {
+                        ctx.fillStyle = '#fefce8';
+                        ctx.fillRect(x, y, cellSize, cellSize);
+                    }
+                }
+            }
+
+            // Draw Goal Trophy
+            ctx.font = `${Math.floor(cellSize * 0.82)}px sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('🏆', (mazeGoal.c + 0.5) * cellSize, (mazeGoal.r + 0.55) * cellSize);
+
+            // Draw Chef Player
+            ctx.fillText('🧑‍🍳', (mazePlayer.c + 0.5) * cellSize, (mazePlayer.r + 0.55) * cellSize);
+        }
+
+        function moveImpossibleMaze(dr, dc) {
+            if (mazeSolved || activeLuckyMiniGame !== 'maze') return;
+            const nr = mazePlayer.r + dr;
+            const nc = mazePlayer.c + dc;
+            if (nr < 0 || nr >= mazeSize || nc < 0 || nc >= mazeSize) return;
+
+            if (mazeGrid[nr][nc] === 0) {
+                mazePlayer.r = nr;
+                mazePlayer.c = nc;
+                mazeMoves++;
+                playSFX('jump');
+                const badge = document.getElementById('mazeMovesBadge');
+                if (badge) badge.innerText = `👣 Moves: ${mazeMoves}`;
+                drawImpossibleMaze();
+
+                if (nr === mazeGoal.r && nc === mazeGoal.c) {
+                    mazeSolved = true;
+                    addScore(30);
+                    playSFX('fanfare');
+                    if (typeof confetti === 'function') confetti({ particleCount: 100, spread: 90, origin: { y: 0.55 } });
+                    const banner = document.getElementById('luckyDrawBanner');
+                    banner.className = 'rounded-2xl border-2 border-emerald-500 bg-emerald-100 text-emerald-950 px-4 py-2.5 text-base md:text-lg font-black text-center flex items-center justify-between gap-2';
+                    banner.innerHTML = `
+                        <span>🌀🏆 Impossible Maze Conquered in ${mazeMoves} moves! (+30 pts)</span>
+                        <button type="button" onclick="closeLuckyDrawAndResume()" class="bg-emerald-600 text-white px-4 py-1.5 rounded-xl font-black btn-bounce shrink-0">resume lesson ▶</button>
+                    `;
+                    banner.classList.remove('hidden');
+                    speak('Amazing! You conquered the seriously impossible maze! Plus thirty points!');
+                }
+            } else {
+                playSFX('wrong');
+            }
         }
 
         /* =====================================================================
@@ -7652,7 +7983,16 @@
         ===================================================================== */
         document.addEventListener('keydown', (e) => {
             if (!document.getElementById('luckyDrawModal').classList.contains('hidden')) {
-                if (e.key === 'Escape') closeLuckyDrawAndResume();
+                if (e.key === 'Escape') {
+                    closeLuckyDrawAndResume();
+                    return;
+                }
+                if (activeLuckyMiniGame === 'maze') {
+                    if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') { e.preventDefault(); moveImpossibleMaze(-1, 0); }
+                    else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') { e.preventDefault(); moveImpossibleMaze(1, 0); }
+                    else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') { e.preventDefault(); moveImpossibleMaze(0, -1); }
+                    else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') { e.preventDefault(); moveImpossibleMaze(0, 1); }
+                }
                 return;
             }
 
